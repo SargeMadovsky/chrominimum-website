@@ -24,6 +24,12 @@
     .map(pattern => release.assets.find(asset => pattern.test(asset.name)))
     .find(Boolean);
 
+  const redirectIfRequested = () => {
+    if (!Object.hasOwn(platformFiles, requestedDownload)) return;
+    const link = Array.from(platformLinks).find(item => item.dataset.releasePlatform === requestedDownload);
+    window.location.replace(link?.href || releasesPage);
+  };
+
   const fallbackToReleases = () => {
     version.textContent = labels.versionFallback;
     links.forEach(link => {
@@ -31,11 +37,12 @@
       link.textContent = labels.allReleases;
     });
     platformLinks.forEach(link => {
+      if (link.dataset.releaseDate) return;
       link.href = releasesPage;
       const label = link.querySelector("small");
       if (label) label.textContent = labels.files;
     });
-    if (Object.hasOwn(platformFiles, requestedDownload)) window.location.replace(releasesPage);
+    redirectIfRequested();
   };
 
   fetch(`https://api.github.com/repos/${repository}/releases?per_page=100`, {
@@ -65,6 +72,9 @@
       });
       platformLinks.forEach(link => {
         const download = downloads[link.dataset.releasePlatform];
+        // Keep the verified HTML download if GitHub returns older or incomplete data.
+        const baseline = link.dataset.releaseDate;
+        if (baseline && !(Date.parse(download?.release.published_at) >= Date.parse(baseline))) return;
         link.href = download?.asset.browser_download_url || releasesPage;
         const label = link.querySelector("small");
         if (label) label.textContent = download
@@ -74,9 +84,7 @@
       document.querySelectorAll("[data-pending-release]").forEach(section => {
         if (published.some(release => release.tag_name === section.dataset.pendingRelease)) section.hidden = true;
       });
-      if (Object.hasOwn(platformFiles, requestedDownload)) {
-        window.location.replace(downloads[requestedDownload]?.asset.browser_download_url || releasesPage);
-      }
+      redirectIfRequested();
     })
     .catch(fallbackToReleases);
 })();
