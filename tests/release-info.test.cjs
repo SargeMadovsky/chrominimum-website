@@ -12,7 +12,7 @@ async function simulate(language,{failed=false,future=false,request='',page=fals
    }
  }
  releases.push(...latest);
- const context={document:{documentElement:{lang:language},getElementById(){return version;},querySelectorAll(selector){return selector.includes('data-release-download')?links:selector==='[data-release-platform]'?platforms:[pending];}},window:{location:{search:request?'?download='+request:'',replace(url){redirect=url;}}},URLSearchParams,fetch:async()=>{if(failed)throw Error('offline');return {ok:true,json:async()=>releases};}};
+ const context={document:{documentElement:{lang:language},getElementById(id){return id === "release-version" ? version : null;},querySelectorAll(selector){return selector.includes('data-release-download')?links:selector==='[data-release-platform]'?platforms:[pending];}},window:{location:{search:request?'?download='+request:'',replace(url){redirect=url;}}},URLSearchParams,fetch:async()=>{if(failed)throw Error('offline');return {ok:true,json:async()=>releases};}};
  vm.runInNewContext(script,context);await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));return {version,links,platforms,pending,redirect};
 }
 for(const language of ['ru','en']){

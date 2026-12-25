@@ -19,6 +19,56 @@
     linux: [/-linux-x64\.tar\.gz$/i],
     macos: [/-macos-arm64\.tar\.gz$/i],
   };
+  const countPatterns = {
+    windows: [/^ChroMinimum-.*-setup-(?:x64|x86|arm64)\.exe$/i, /^ChroMinimum-.*-windows-(?:x64|x86|arm64)\.zip$/i],
+    linux: [/^ChroMinimum-.*-linux-(?:x64|x86|arm64)\.tar\.gz$/i],
+    macos: [/^ChroMinimum-.*-macos-(?:x64|arm64|universal)\.tar\.gz$/i],
+  };
+  const statsStatus = document.getElementById("download-stats-status");
+  const setCountsUnavailable = () => {
+    if (statsStatus) statsStatus.textContent = english
+      ? "Download statistics are temporarily unavailable. Please try again later."
+      : "Статистика скачиваний временно недоступна. Попробуйте позже.";
+  };
+  const renderCounts = releases => {
+    const totals = { windows: 0, linux: 0, macos: 0 };
+    for (const release of releases) {
+      if (release.draft || !release.published_at) continue;
+      for (const asset of release.assets || []) {
+        for (const [platform, patterns] of Object.entries(countPatterns)) {
+          if (!patterns.some(pattern => pattern.test(asset.name))) continue;
+          if (!Number.isSafeInteger(asset.download_count) || asset.download_count < 0) {
+            setCountsUnavailable();
+            return;
+          }
+          totals[platform] += asset.download_count;
+        }
+      }
+    }
+    totals.total = totals.windows + totals.linux + totals.macos;
+    const format = new Intl.NumberFormat(english ? "en-US" : "ru-RU");
+    for (const [platform, count] of Object.entries(totals)) {
+      const target = document.getElementById(`download-count-${platform}`);
+      if (target) target.textContent = format.format(count);
+    }
+    if (statsStatus) statsStatus.textContent = english
+      ? "All published releases, including prereleases. Updated on page load."
+      : "Все опубликованные релизы, включая предварительные. Обновляется при загрузке страницы.";
+  };
+  const fetchAllReleases = async () => {
+    const releases = [];
+    for (let page = 1; ; page++) {
+      const response = await fetch(`https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`, {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!response.ok) throw new Error(`GitHub API returned ${response.status}`);
+      const batch = await response.json();
+      if (!Array.isArray(batch)) throw new Error("Invalid releases response");
+      releases.push(...batch);
+      const link = response.headers?.get("link");
+      if (response.headers ? !/rel="next"/.test(link || "") : batch.length < 100) return releases;
+    }
+  };
   const requestedDownload = new URLSearchParams(window.location.search).get("download");
   const findAsset = (release, platform) => (platformFiles[platform] || [])
     .map(pattern => release.assets.find(asset => pattern.test(asset.name)))
@@ -45,15 +95,9 @@
     redirectIfRequested();
   };
 
-  fetch(`https://api.github.com/repos/${repository}/releases?per_page=100`, {
-    headers: { Accept: "application/vnd.github+json" },
-  })
-    .then(response => {
-      if (!response.ok) throw new Error(`GitHub API returned ${response.status}`);
-      return response.json();
-    })
+  fetchAllReleases()
     .then(releases => {
-      if (!Array.isArray(releases)) throw new Error("Invalid releases response");
+      renderCounts(releases);
       const published = releases
         .filter(release => !release.draft && /^v\d+\.\d+\.\d+(?:-|$)/.test(release.tag_name))
         .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
@@ -86,5 +130,8 @@
       });
       redirectIfRequested();
     })
-    .catch(fallbackToReleases);
+    .catch(() => {
+      setCountsUnavailable();
+      fallbackToReleases();
+    });
 })();
