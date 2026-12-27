@@ -32,8 +32,8 @@ for (const language of ['ru','en']) {
       const name = 'ChroMinimum-' + v + '-' + suffix + '.tar.gz';
       return {name, browser_download_url:'https://github.com/SargeMadovsky/ChroMinimum/releases/download/v'+v+'/'+name};
     };
-    const archive = asset(15);
-    const expected = arch + ' · v0.0.1-alpha.15';
+    const archive = asset(16);
+    const expected = arch + ' · v0.0.1-alpha.16';
     test(language+' '+platform+': verified HTML archive survives API failure and stale data', async () => {
       for (const failed of [true,false]) {
         const r = await simulate(language, {page:true, request:platform, failed});
@@ -42,10 +42,10 @@ for (const language of ['ru','en']) {
         assert.equal(r.redirect, archive.browser_download_url);
       }
     });
-    test(language+' '+platform+': a newer Windows-only release keeps alpha.15 and ignores checksums', async () => {
+    test(language+' '+platform+': a newer Windows-only release keeps alpha.16 and ignores checksums', async () => {
       const latest = [
-        {tag_name:'v0.0.1-alpha.16',published_at:'2026-12-26T10:00:00Z',assets:[{name:'CM-setup-x64.exe',browser_download_url:'https://example.test/new.exe'}]},
-        {tag_name:'v0.0.1-alpha.15',published_at:'2026-12-23T13:59:03Z',assets:[{name:archive.name+'.sha256',browser_download_url:'https://example.test/checksum'},archive]},
+        {tag_name:'v0.0.1-alpha.17',published_at:'2026-12-28T10:00:00Z',assets:[{name:'CM-setup-x64.exe',browser_download_url:'https://example.test/new.exe'}]},
+        {tag_name:'v0.0.1-alpha.16',published_at:'2026-12-27T18:59:49Z',assets:[{name:archive.name+'.sha256',browser_download_url:'https://example.test/checksum'},archive]},
       ];
       const r = await simulate(language, {page:true, request:platform, latest});
       assert.equal(r.platforms[0].href, 'https://example.test/new.exe');
@@ -53,11 +53,11 @@ for (const language of ['ru','en']) {
       assert.equal(r.redirect, archive.browser_download_url);
     });
     test(language+' '+platform+': a newer platform archive updates both link and redirect', async () => {
-      const latest = [{tag_name:'v0.0.1-alpha.17',published_at:'2026-12-27T10:00:00Z',assets:[asset(17)]}];
+      const latest = [{tag_name:'v0.0.1-alpha.18',published_at:'2026-12-29T10:00:00Z',assets:[asset(18)]}];
       const r = await simulate(language, {page:true, request:platform, latest});
-      assert.equal(r.platforms[index].label.textContent, arch + ' · v0.0.1-alpha.17');
-      assert.equal(r.platforms[index].href, asset(17).browser_download_url);
-      assert.equal(r.redirect, asset(17).browser_download_url);
+      assert.equal(r.platforms[index].label.textContent, arch + ' · v0.0.1-alpha.18');
+      assert.equal(r.platforms[index].href, asset(18).browser_download_url);
+      assert.equal(r.redirect, asset(18).browser_download_url);
     });
   }
 }
