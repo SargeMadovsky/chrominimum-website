@@ -1,63 +1,146 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const script=fs.readFileSync(path.join(__dirname,'../release-info.js'),'utf8');
-async function simulate(language,{failed=false,future=false,request='',page=false,latest=[]}={}){
- const version={textContent:''},links=[{href:'',textContent:''}],platforms=['windows','linux','macos'].map(p=>({dataset:{releasePlatform:p},href:'',label:{textContent:''},querySelector(){return this.label;}})),pending={dataset:{pendingRelease:'v0.0.1-alpha.8'},hidden:false};let redirect;
- const releases=[{tag_name:future?'v0.0.1-alpha.8':'v0.0.1-alpha.7',published_at:'2026-10-24T12:00:00Z',draft:false,assets:[{name:'ChroMinimum-setup-x64.exe',browser_download_url:'https://example.test/windows.exe'}]},{tag_name:'v0.0.1-alpha.2',published_at:'2026-10-19T12:00:00Z',draft:false,assets:[{name:'CM-linux-x64.tar.gz',browser_download_url:'https://example.test/linux.tar.gz'},{name:'CM-macos-arm64.tar.gz',browser_download_url:'https://example.test/macos.tar.gz'}]}];
- if (page) {
-   const html=fs.readFileSync(path.join(__dirname,language==='en'?'../en/index.html':'../index.html'),'utf8');
-   for (const link of platforms.slice(1)) {
-     const match=html.match(new RegExp('data-release-platform="'+link.dataset.releasePlatform+'" data-release-date="([^"]+)" href="([^"]+)"><strong>[^<]+</strong><small>([^<]+)</small>'));
-     assert.ok(match, 'missing static download for '+link.dataset.releasePlatform);
-     [,link.dataset.releaseDate,link.href,link.label.textContent]=match;
-   }
- }
- releases.push(...latest);
- const context={document:{documentElement:{lang:language},getElementById(id){return id === "release-version" ? version : null;},querySelectorAll(selector){return selector.includes('data-release-download')?links:selector==='[data-release-platform]'?platforms:[pending];}},window:{location:{search:request?'?download='+request:'',replace(url){redirect=url;}}},URLSearchParams,fetch:async()=>{if(failed)throw Error('offline');return {ok:true,json:async()=>releases};}};
- vm.runInNewContext(script,context);await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));return {version,links,platforms,pending,redirect};
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const script = fs.readFileSync(path.join(__dirname, '../release-info.js'), 'utf8');
+const root = 'https://github.com/SargeMadovsky/ChroMinimum/releases';
+const baseline = 'v0.0.1-alpha.19';
+const published = '2026-12-31T09:41:43Z';
+const files = {
+  windows: 'setup-x64.exe',
+  linux: 'linux-x64.tar.gz',
+  macos: 'macos-arm64.tar.gz',
+};
+const platforms = Object.keys(files);
+const tag = n => 'v0.0.1-alpha.' + n;
+function asset(platform, version = baseline) {
+  const name = 'ChroMinimum-' + version.slice(1) + '-' + files[platform];
+  return {name, browser_download_url: root + '/download/' + version + '/' + name, download_count: 1};
 }
-for(const language of ['ru','en']){
- test(language+': correct platform versions and installer labels',async()=>{const r=await simulate(language);assert.equal(r.links[0].href,'https://example.test/windows.exe');assert.match(r.links[0].textContent,language==='en'?/Download installer/:/Скачать установщик/);assert.match(r.platforms[1].label.textContent,/alpha.2/);assert.equal(r.pending.hidden,false);});
- test(language+': future published candidate hides preparation section',async()=>{assert.equal((await simulate(language,{future:true})).pending.hidden,true);});
- test(language+': failure uses translated safe release-page fallback',async()=>{const r=await simulate(language,{failed:true,request:'windows'});assert.match(r.version.textContent,language==='en'?/Latest version/:/Актуальная версия/);assert.match(r.links[0].textContent,language==='en'?/View all releases/:/Открыть все релизы/);assert.equal(r.redirect,'https://github.com/SargeMadovsky/ChroMinimum/releases');});
- test(language+': download redirect selects requested platform',async()=>{assert.equal((await simulate(language,{request:'linux'})).redirect,'https://example.test/linux.tar.gz');});
+const label = (platform, version) => (platform === 'macos' ? 'Apple Silicon' : 'x64') + ' · ' + version;
+const release = (n, date, list = platforms) => ({
+  tag_name: tag(n), published_at: date, prerelease: true, draft: false,
+  assets: list.map(p => asset(p, tag(n))),
+});
+const newer = '2027-01-01T12:00:00Z';
+
+// Read the actual links before running any site script. Also exercise older pages
+// that have no verified HTML fallback yet.
+function markup(language, usePage) {
+  const html = usePage ? fs.readFileSync(path.join(__dirname, '..', language === 'en' ? 'en/index.html' : 'index.html'), 'utf8') : '';
+  const version = {textContent: html.match(/id="release-version"[^>]*>([^<]*)</)?.[1] || ''};
+  const anchors = [...html.matchAll(/<a\b([^>]*)>(.*?)<\/a>/gs)];
+  function linksFor(attr, platform) {
+    return anchors.filter(([,attrs]) => attrs.includes(attr + '="' + platform + '"'))
+      .map(([,attrs, text]) => ({
+        href: attrs.match(/\bhref="([^"]+)"/)?.[1],
+        textContent: text,
+        dataset: {releaseDate: attrs.match(/data-release-date="([^"]+)"/)?.[1]},
+      }));
+  }
+  const links = usePage ? linksFor('data-release-download', 'windows') : [{href: '', textContent: ''}];
+  const cards = platforms.map(p => {
+    const matches = linksFor('data-release-platform', p);
+    if (usePage) assert.equal(matches.length, 1, p + ' download card');
+    const a = matches[0] || {dataset: {}, href: '', textContent: ''};
+    a.dataset.releasePlatform = p;
+    a.label = {textContent: a.textContent.match(/<small>([^<]*)<\/small>/)?.[1] || ''};
+    a.querySelector = () => a.label;
+    return a;
+  });
+  return {version, links, cards, html};
 }
 
-for (const language of ['ru','en']) {
-  for (const [platform, suffix, arch, index] of [
-    ['linux','linux-x64','x64',1],
-    ['macos','macos-arm64','Apple Silicon',2],
-  ]) {
-    const asset = n => {
-      const v = '0.0.1-alpha.' + n;
-      const name = 'ChroMinimum-' + v + '-' + suffix + '.tar.gz';
-      return {name, browser_download_url:'https://github.com/SargeMadovsky/ChroMinimum/releases/download/v'+v+'/'+name};
-    };
-    const archive = asset(16);
-    const expected = arch + ' · v0.0.1-alpha.16';
-    test(language+' '+platform+': verified HTML archive survives API failure and stale data', async () => {
-      for (const failed of [true,false]) {
-        const r = await simulate(language, {page:true, request:platform, failed});
-        assert.equal(r.platforms[index].href, archive.browser_download_url);
-        assert.equal(r.platforms[index].label.textContent, expected);
-        assert.equal(r.redirect, archive.browser_download_url);
+async function simulate(language, {page = true, request = '', failed = false, releases = []} = {}) {
+  const data = markup(language, page);
+  const pending = {dataset: {pendingRelease: tag(8)}, hidden: false};
+  const context = {
+    document: {
+      documentElement: {lang: language},
+      getElementById: id => id === 'release-version' ? data.version : null,
+      querySelectorAll: selector => ({
+        "[data-release-download='windows']": data.links,
+        '[data-release-platform]': data.cards,
+        '[data-pending-release]': [pending],
+      })[selector] || [],
+    },
+    window: {location: {search: '?download=' + request, replace(url) { data.redirect = url; }}},
+    URLSearchParams,
+    fetch: async () => {
+      if (failed) throw Error('offline');
+      return {ok: true, json: async () => releases};
+    },
+  };
+  vm.runInNewContext(script, context);
+  await new Promise(resolve => setImmediate(resolve));
+  return {...data, pending};
+}
+
+function verify(data, versions = {}) {
+  const windows = versions.windows || baseline;
+  assert.ok(data.version.textContent.includes(windows));
+  assert.equal(data.links.length, 2);
+  for (const link of data.links) {
+    assert.equal(link.href, asset('windows', windows).browser_download_url);
+    assert.ok(link.textContent.includes(windows));
+  }
+  for (const card of data.cards) {
+    const p = card.dataset.releasePlatform;
+    const v = versions[p] || baseline;
+    assert.equal(card.href, asset(p, v).browser_download_url);
+    assert.equal(card.label.textContent, label(p, v));
+  }
+}
+
+for (const language of ['ru', 'en']) {
+  const check = (name, fn) => test(language + ': ' + name, fn);
+  check('all five HTML downloads work without JavaScript', () => {
+    const data = markup(language, true);
+    verify(data);
+    for (const card of data.cards) assert.equal(card.dataset.releaseDate, published);
+    assert.ok(data.html.includes('href="' + root + '/tag/' + baseline + '"'));
+    assert.doesNotMatch(data.html, /href="[^"]*\?download=/);
+  });
+  check('legacy markup still links to the translated release list on failure', async () => {
+    const data = await simulate(language, {page: false, failed: true, request: 'windows'});
+    assert.match(data.version.textContent, language === 'en' ? /Latest version/ : /Актуальная версия/);
+    assert.match(data.links[0].textContent, language === 'en' ? /View all releases/ : /Открыть все релизы/);
+    assert.equal(data.redirect, root);
+  });
+  check('legacy markup selects the latest release for each platform', async () => {
+    const releases = [release(7, '2026-10-24T12:00:00Z', ['windows']), release(2, '2026-10-19T12:00:00Z', ['linux', 'macos'])];
+    const data = await simulate(language, {page: false, request: 'linux', releases});
+    assert.equal(data.links[0].href, asset('windows', tag(7)).browser_download_url);
+    assert.match(data.links[0].textContent, language === 'en' ? /Download installer/ : /Скачать установщик/);
+    assert.equal(data.cards[1].label.textContent, label('linux', tag(2)));
+    assert.equal(data.redirect, asset('linux', tag(2)).browser_download_url);
+    assert.equal(data.pending.hidden, false);
+    releases.push(release(8, '2026-10-25T12:00:00Z'));
+    assert.equal((await simulate(language, {page: false, releases})).pending.hidden, true);
+  });
+  check('a draft or incomplete response cannot displace a working link', async () => {
+    const draft = {...release(20, newer), draft: true};
+    const missing = release(21, newer);
+    for (const item of missing.assets) delete item.browser_download_url;
+    verify(await simulate(language, {releases: [draft, missing, release(22, null)]}));
+  });
+  for (const request of platforms) {
+    check(request + ' keeps its direct link and redirect if the API fails or is stale', async () => {
+      for (const opts of [{failed: true}, {releases: []}, {releases: [release(18, '2026-12-30T12:00:00Z')]}]) {
+        const data = await simulate(language, {request, ...opts});
+        verify(data);
+        assert.equal(data.redirect, asset(request).browser_download_url);
       }
     });
-    test(language+' '+platform+': a newer Windows-only release keeps alpha.16 and ignores checksums', async () => {
-      const latest = [
-        {tag_name:'v0.0.1-alpha.17',published_at:'2026-12-28T10:00:00Z',assets:[{name:'CM-setup-x64.exe',browser_download_url:'https://example.test/new.exe'}]},
-        {tag_name:'v0.0.1-alpha.16',published_at:'2026-12-27T18:59:49Z',assets:[{name:archive.name+'.sha256',browser_download_url:'https://example.test/checksum'},archive]},
-      ];
-      const r = await simulate(language, {page:true, request:platform, latest});
-      assert.equal(r.platforms[0].href, 'https://example.test/new.exe');
-      assert.equal(r.platforms[index].label.textContent, expected);
-      assert.equal(r.redirect, archive.browser_download_url);
-    });
-    test(language+' '+platform+': a newer platform archive updates both link and redirect', async () => {
-      const latest = [{tag_name:'v0.0.1-alpha.18',published_at:'2026-12-29T10:00:00Z',assets:[asset(18)]}];
-      const r = await simulate(language, {page:true, request:platform, latest});
-      assert.equal(r.platforms[index].label.textContent, arch + ' · v0.0.1-alpha.18');
-      assert.equal(r.platforms[index].href, asset(18).browser_download_url);
-      assert.equal(r.redirect, asset(18).browser_download_url);
+    check(request + ' can update independently without selecting a checksum', async () => {
+      const next = release(20, newer, [request]);
+      next.assets.unshift({name: next.assets[0].name + '.sha256', browser_download_url: 'https://example.test/checksum', download_count: 1});
+      for (const releases of [[next], [release(19, published), next]]) {
+        const data = await simulate(language, {request, releases});
+        verify(data, {[request]: tag(20)});
+        assert.equal(data.redirect, asset(request, tag(20)).browser_download_url);
+      }
     });
   }
 }

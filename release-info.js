@@ -3,11 +3,11 @@
   const labels = english ? {
     versionFallback: "Latest version on GitHub", allReleases: "View all releases ↗",
     files: "Versions and files on GitHub ↗", prototype: "early prototype",
-    installer: "Download installer", download: "Download", notPublished: "Files not published yet",
+    installer: "Download installer", download: "Download",
   } : {
     versionFallback: "Актуальная версия — на GitHub", allReleases: "Открыть все релизы ↗",
     files: "Версии и файлы на GitHub ↗", prototype: "ранний прототип",
-    installer: "Скачать установщик", download: "Скачать", notPublished: "Файлы пока не опубликованы",
+    installer: "Скачать установщик", download: "Скачать",
   };
   const repository = "SargeMadovsky/ChroMinimum";
   const releasesPage = `https://github.com/${repository}/releases`;
@@ -71,7 +71,7 @@
   };
   const requestedDownload = new URLSearchParams(window.location.search).get("download");
   const findAsset = (release, platform) => (platformFiles[platform] || [])
-    .map(pattern => release.assets.find(asset => pattern.test(asset.name)))
+    .map(pattern => release.assets?.find(asset => pattern.test(asset.name) && asset.browser_download_url))
     .find(Boolean);
 
   const redirectIfRequested = () => {
@@ -80,17 +80,30 @@
     window.location.replace(link?.href || releasesPage);
   };
 
-  const fallbackToReleases = () => {
-    version.textContent = labels.versionFallback;
-    links.forEach(link => {
-      link.href = releasesPage;
-      link.textContent = labels.allReleases;
-    });
+  const updateDownloads = downloads => {
     platformLinks.forEach(link => {
-      if (link.dataset.releaseDate) return;
-      link.href = releasesPage;
+      const platform = link.dataset.releasePlatform;
+      const download = downloads[platform];
+      // The Windows card and both installer buttons share one verified baseline.
+      // Keep the HTML links if the API is unavailable, incomplete or out of date.
+      const baseline = link.dataset.releaseDate;
+      if (baseline && !(Date.parse(download?.release.published_at) >= Date.parse(baseline))) return;
+
+      const tag = download?.release.tag_name;
+      const href = download?.asset.browser_download_url || releasesPage;
+      link.href = href;
       const label = link.querySelector("small");
-      if (label) label.textContent = labels.files;
+      if (label) label.textContent = download
+        ? `${platform === "macos" ? "Apple Silicon" : "x64"} · ${tag}`
+        : labels.files;
+
+      if (platform !== "windows") return;
+      version.textContent = download ? `${tag} · ${labels.prototype}` : labels.versionFallback;
+      const action = /-setup-x64\.exe$/i.test(download?.asset.name) ? labels.installer : labels.download;
+      links.forEach(button => {
+        button.href = href;
+        button.textContent = download ? `${action} ${tag} ↗` : labels.allReleases;
+      });
     });
     redirectIfRequested();
   };
@@ -99,39 +112,19 @@
     .then(releases => {
       renderCounts(releases);
       const published = releases
-        .filter(release => !release.draft && /^v\d+\.\d+\.\d+(?:-|$)/.test(release.tag_name))
+        .filter(release => !release.draft && Number.isFinite(Date.parse(release.published_at)) && /^v\d+\.\d+\.\d+(?:-|$)/.test(release.tag_name))
         .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
       const downloads = Object.fromEntries(Object.keys(platformFiles).map(platform => {
         const release = published.find(item => findAsset(item, platform));
         return [platform, release ? { release, asset: findAsset(release, platform) } : null];
       }));
-      const windows = downloads.windows;
-      if (!windows) throw new Error("No published Windows build found");
-      const tag = windows.release.tag_name;
-      version.textContent = `${tag} · ${labels.prototype}`;
-      links.forEach(link => {
-        link.href = windows.asset.browser_download_url;
-        link.textContent = /-setup-x64\.exe$/i.test(windows.asset.name)
-          ? `${labels.installer} ${tag} ↗` : `${labels.download} ${tag} ↗`;
-      });
-      platformLinks.forEach(link => {
-        const download = downloads[link.dataset.releasePlatform];
-        // Keep the verified HTML download if GitHub returns older or incomplete data.
-        const baseline = link.dataset.releaseDate;
-        if (baseline && !(Date.parse(download?.release.published_at) >= Date.parse(baseline))) return;
-        link.href = download?.asset.browser_download_url || releasesPage;
-        const label = link.querySelector("small");
-        if (label) label.textContent = download
-          ? `${link.dataset.releasePlatform === "macos" ? "Apple Silicon" : "x64"} · ${download.release.tag_name}`
-          : labels.notPublished;
-      });
       document.querySelectorAll("[data-pending-release]").forEach(section => {
         if (published.some(release => release.tag_name === section.dataset.pendingRelease)) section.hidden = true;
       });
-      redirectIfRequested();
+      updateDownloads(downloads);
     })
     .catch(() => {
       setCountsUnavailable();
-      fallbackToReleases();
+      updateDownloads({});
     });
 })();
